@@ -4,6 +4,25 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
  const game=window.patrol={active:false,ride:false,run:false}, radar=$('radar').getContext('2d');
  let queued=false,elapsed=0,last=-2,boost=0,health=100,stage='ready',sound=true,fire=false,gate=false,
      cooldown=0,alertUntil=0,audio,hit=0,drag=null,angle=.15,gunTime=0,droneList=[],items=[],bolts=[];
+ const overhead=cam.clone(false);
+ game.top=false;
+ function changeView(){
+   game.top=!game.top;
+   $('pilot').hidden=!game.top;
+   $('play').classList.toggle('aerial',game.top);
+   $('viewBtn').textContent=game.top?'First person':'Top view';
+   if(game.top){angle=0;player.pitch=0}
+   alertMsg(game.top?'Top view  ·  Turn to aim':'First person',1.2)
+ }
+ $('viewBtn').onclick=changeView;
+ game.camera=()=>{
+   if(!game.top)return cam;
+   const yaw=player.yaw;
+   overhead.aspect=cam.aspect;overhead.fov=62;overhead.near=.3;overhead.far=300;
+   overhead.position.set(pos.x-13.46*Math.sin(yaw),70,pos.z-13.46*Math.cos(yaw));
+   overhead.rotation.set(-Math.PI/2,yaw,0,'YXZ');overhead.updateProjectionMatrix();
+   return overhead
+ };
  const targets=[[-250,76],[-199,52],[-104,18],[-24,39],[135,-25],[230,-16.5]];
  const loot=[[-252,53],[-159,49],[-100,24],[-43,41],[80,21],[125,-65]];
  const materials=new Map(),box=new Box(1,1,1),disc=new Cylinder(1,1,1,18);
@@ -57,7 +76,7 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
   v.gain.value=.105;v.gain.exponentialRampToValueAtTime(.001,t+duration);o.connect(v).connect(audio.destination);o.start();o.stop(t+duration)
  }
  function alertMsg(msg,sec=2.3){$('alert').textContent=msg;$('alert').hidden=false;alertUntil=elapsed+sec}
- function aim(dx,dy){player.yaw-=dx*.0027;angle=Math.max(-1.25,Math.min(1.25,angle-dy*.0027));player.pitch=angle}
+ function aim(dx,dy){player.yaw-=dx*.0027;angle=game.top?0:Math.max(-1.25,Math.min(1.25,angle-dy*.0027));player.pitch=angle}
  function reset(){
   game.ride=game.run=gate=false;gunTime=-1;alertUntil=0;health=100;elapsed=boost=hit=cooldown=0;last=-2;
   for(let d of droneList){d.hp=3;d.g.visible=true;d.next=2}
@@ -68,7 +87,7 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
  function begin(fresh){
    if(!audio&&window.AudioContext)audio=new AudioContext();audio?.resume();
    if(sound)music.play().catch(()=>{});
-   if(fresh)reset();else player.set('walk',{x:pos.x,z:pos.z,yaw:player.yaw});player.pitch=angle;
+   if(fresh){if(game.top)changeView();reset()}else player.set('walk',{x:pos.x,z:pos.z,yaw:player.yaw});player.pitch=angle;
    $('veil').hidden=true;$('play').hidden=false;document.body.classList.add('active');
    game.active=true;stage='playing';$('enter').blur();if(!touch)canvas.requestPointerLock?.()?.catch(()=>{});wake()
  }
@@ -85,7 +104,7 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
  $('enter').disabled=false;$('enter').textContent='Start patrol  →';$('enter').onclick=()=>begin(stage!=='paused');
  $('restart').onclick=()=>begin(true);$('pauseBtn').onclick=()=>stop('paused');$('audioToggle').onclick=toggle;
  $('sprintBtn').onclick=()=>{game.run=!game.run;$('sprintBtn').classList.toggle('hot',game.run)};$('rideBtn').onclick=ride;
- if(touch)$('tips').textContent='Move with the left stick. Drag to aim. Hold FIRE to shoot.';
+ if(touch)$('tips').textContent='Move with the left stick. Drag to aim. Hold FIRE to shoot. Tap Top view to switch cameras.';
  if(touch)$('tips').style.display='block';
  const hold=e=>{queued=fire=true;e.currentTarget.setPointerCapture?.(e.pointerId)};
  $('blast').onpointerdown=hold;
@@ -103,11 +122,12 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
  window.addEventListener('blur',()=>stop('paused'));
  window.addEventListener('keydown',e=>{
    if(!game.active)return;
-   if(['Escape','KeyP','KeyR','KeyM','Space'].includes(e.code)){e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;
-    if(e.code==='KeyP'||e.code==='Escape')stop('paused');if(e.code==='KeyR')ride();if(e.code==='KeyM')toggle();if(e.code==='Space')queued=fire=true}
+   if(['Escape','KeyP','KeyC','KeyR','KeyM','Space'].includes(e.code)){e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;
+    if(e.code==='KeyP'||e.code==='Escape')stop('paused');if(e.code==='KeyC')changeView();if(e.code==='KeyR')ride();if(e.code==='KeyM')toggle();if(e.code==='Space')queued=fire=true}
    if(e.shiftKey||e.code.startsWith('Shift'))game.run=true
  },true);
  window.addEventListener('keyup',e=>{if(e.code==='Space')fire=false;if(e.code.startsWith('Shift'))game.run=false});
+
  const barriers=solids.filter(b=>b.y1>1.5&&b.y0<3.6).flatMap(b=>b.p.map(([x,z],i)=>{let [u,v]=b.p[(i+1)%b.p.length];return [x,z,u-x,v-z]}));
  function clear(v){
    let dx=v.x-pos.x,dz=v.z-pos.z;
@@ -129,7 +149,7 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
    elapsed+=dt;let forward=cam.getWorldDirection(new Vec()),best=null,dist=Infinity,target=null,score=.0;
    if(!gate&&pos.z<102&&Math.abs(pos.x+250.5)<9){gate=true;alertMsg('Sher-e-Bangla Agricultural University',4);tone(340,710,.35)}
    $('alert').hidden=elapsed>alertUntil;
-   bike.visible=game.ride;weapon.visible=!game.ride;
+   bike.visible=!game.top&&game.ride;weapon.visible=!game.top&&!game.ride;
    weapon.position.set(.238,-.193,-.56+Math.max(0,.09-elapsed+gunTime));muzzle.visible=elapsed-gunTime<.075;
    radar.clearRect(0,0,280,280);radar.strokeStyle='#629387';radar.beginPath();radar.arc(140,140,76,0,7);radar.stroke();
    radar.fillStyle='#93ffe6';radar.beginPath();radar.moveTo(140,126);radar.lineTo(150,150);radar.lineTo(140,145);radar.lineTo(130,150);radar.fill();
@@ -147,7 +167,7 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
      dot(v,'#ff795e',8);let range=v.distanceTo(pos);
      if(range<dist){best=v;dist=range}
      if(!gate||range>66)return;
-     let bearing=v.clone().sub(pos).normalize().dot(forward);
+     let ray=v.clone().sub(pos);if(game.top)ray.y=0;let bearing=ray.normalize().dot(forward);
      if(bearing>Math.cos(Math.atan(1.35/range)+(touch?.055:.025))&&bearing>score&&clear(v)){target=d;score=bearing}
      if(range<32&&elapsed>d.next&&clear(v)){d.next=elapsed+2.5;bolt(v,pos.clone(),red,14);tone(230,95,.15)}
    });
@@ -165,7 +185,7 @@ function patrol({world,cam,player,solids,Mesh,Box,Mat,Group,Cylinder,Vec,canvas,
    $('shield').textContent='SHIELD  '+health+(cooldown>elapsed?'  ◇ '+Math.ceil(cooldown-elapsed)+'s':'');$('power').style.width=health+'%';
    let alive=droneList.filter(d=>d.hp).length;
    $('score').textContent=(6-alive)+' / 6 drones   ·   '+items.filter(g=>!g.visible).length+' / 6 caches';
-   $('actions').textContent=(game.ride?'HOVERBIKE':game.run?'SPRINT':'WALK')+'   ·   R '+(game.ride?'Dismount':'Ride')+'   ·   Space Fire   ·   M Sound   ·   P Pause';
+   $('actions').textContent=(game.ride?'HOVERBIKE':game.run?'SPRINT':'WALK')+'   ·   R '+(game.ride?'Dismount':'Ride')+'   ·   C Camera   ·   Space Fire   ·   M Sound   ·   P Pause';
    $('rideBtn').textContent=game.ride?'Off':'Ride';
    if(!gate){best=new Vec(-250.5,2,102);dist=best.distanceTo(pos)}
    if(best){let theta=Math.atan2(best.x-pos.x,pos.z-best.z)+player.yaw;
